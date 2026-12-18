@@ -6,7 +6,7 @@ export PATH="$sdk/build-tools/37.0.0:$PATH"
 jar=$sdk/platforms/android-36.1/android.jar
 mkdir -p build/classes
 aapt package -f -M AndroidManifest.xml -S res -I "$jar" -F build/app.apk -J build
-javac --release 8 -classpath "$jar" -d build/classes Main.java build/R.java
+javac --release 8 -classpath "$jar" -d build/classes Main.java DotLayout.java build/R.java
 d8 --min-api 33 --lib "$jar" --output build build/classes/local/numberdots/*.class
 (cd build && zip -q app.apk classes.dex)
 zipalign -f 4 build/app.apk build/aligned.apk

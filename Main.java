@@ -35,6 +35,8 @@ public class Main extends Activity {
     setContentView(board);
     if (state != null) {
       board.order = state.getIntArray("order");
+      board.seed = state.getLong("seed");
+      board.layout = new DotLayout(board.order.length, board.seed);
       board.down = state.getBoolean("down");
       board.done = state.getInt("done");
       board.update();
@@ -43,6 +45,7 @@ public class Main extends Activity {
 
   protected void onSaveInstanceState(Bundle b) {
     super.onSaveInstanceState(b);
+    b.putLong("seed", board.seed);
     b.putIntArray("order", board.order);
     b.putBoolean("down", board.down);
     b.putInt("done", board.done);
@@ -103,6 +106,8 @@ public class Main extends Activity {
     final android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
     int low = prefs.getInt("low", 1), high = prefs.getInt("high", 10);
     int[] order;
+    long seed;
+    DotLayout layout;
     boolean down;
     int done;
     float scale, dx, dy;
@@ -192,7 +197,18 @@ public class Main extends Activity {
     }
 
     Button control(String text, OnClickListener action) {
-      Button b = new Button(Main.this);
+      Button b =
+          new Button(Main.this) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent e) {
+              // Ignore transparent corners so a neighboring circle can receive the tap.
+              if (e.getActionMasked() == MotionEvent.ACTION_DOWN
+                  && getWidth() == getHeight()
+                  && Math.hypot(e.getX() - getWidth() / 2f, e.getY() - getHeight() / 2f)
+                      > getWidth() / 2f) return false;
+              return super.dispatchTouchEvent(e);
+            }
+          };
       b.setAllCaps(false);
       b.setText(text);
       b.setTypeface(Typeface.DEFAULT_BOLD);
@@ -206,6 +222,8 @@ public class Main extends Activity {
     void shuffle() {
       silence();
       Random rand = new Random();
+      seed = rand.nextLong();
+      layout = new DotLayout(high - low + 1, seed);
       int[] old = order;
       order = new int[high - low + 1];
       for (int i = 0; i < order.length; i++) order[i] = low + i;
@@ -314,15 +332,9 @@ public class Main extends Activity {
       place(up, 111, 151, 150, 64, 26);
       place(back, 272, 151, 150, 64, 26);
       place(prompt, 521, 151, 334, 70, 28);
-      int count = order.length;
-      int cols = (int) Math.ceil(Math.sqrt(count)), rows = (count + cols - 1) / cols;
-      int cellWidth = 660 / cols, cellHeight = 620 / rows;
-      int diameter = Math.min(Math.min(cellWidth, cellHeight) - 12, (int) (483 / Math.sqrt(count)));
-      for (int i = 0; i < count; i++) {
-        int row = i / cols, len = Math.min(cols, count - row * cols);
-        int x = 360 + (2 * (i % cols) - len + 1) * cellWidth / 2;
-        int y = 198 + row * cellHeight + cellHeight / 2;
-        place(dots[i], x, y, diameter, diameter, diameter * 45 / 100);
+      int size = layout.diameter;
+      for (int i = 0; i < order.length; i++) {
+        place(dots[i], layout.x[i], layout.y[i], size, size, size * 45 / 100);
       }
     }
 
