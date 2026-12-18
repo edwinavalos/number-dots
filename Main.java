@@ -23,10 +23,8 @@ public class Main extends Activity {
     0xff67d7e3,
     0xffffdb56
   };
-  static final int[] VOICES = {
-    R.raw.n1, R.raw.n2, R.raw.n3, R.raw.n4, R.raw.n5, R.raw.n6, R.raw.n7, R.raw.n8, R.raw.n9,
-    R.raw.n10
-  };
+  boolean prompting;
+  int nextPrompt = -1;
   final ArrayDeque<Integer> pending = new ArrayDeque<>();
   MediaPlayer player;
   Board board;
@@ -52,6 +50,8 @@ public class Main extends Activity {
 
   void silence() {
     pending.clear();
+    nextPrompt = -1;
+    prompting = false;
     if (player != null) {
       player.release();
       player = null;
@@ -63,33 +63,46 @@ public class Main extends Activity {
     super.onStop();
   }
 
-  // Queue rapid taps so the next number never cuts off the previous one.
+  @Override
+  protected void onStart() {
+    super.onStart();
+    board.post(board::ask);
+  }
+
+  // Keep correct-number feedback in order, but skip prompts for obsolete targets.
   void speak() {
-    while (player == null && !pending.isEmpty()) {
-      player = MediaPlayer.create(this, VOICES[pending.remove() - 1]);
-      if (player == null) continue;
-      player.setOnCompletionListener(
-          m -> {
-            if (player == m) {
-              m.release();
-              player = null;
-              speak();
-            }
-          });
-      player.start();
+    if (player != null) return;
+    boolean question = pending.isEmpty();
+    if (question && nextPrompt < 0) return;
+    int n = question ? nextPrompt : pending.remove();
+    if (question) nextPrompt = -1;
+    prompting = question;
+    int id = getResources().getIdentifier((question ? "find" : "n") + n, "raw", getPackageName());
+    player = MediaPlayer.create(this, id);
+    if (player == null) {
+      speak();
+      return;
     }
+    player.setOnCompletionListener(
+        m -> {
+          if (player == m) {
+            m.release();
+            player = null;
+            prompting = false;
+            speak();
+          }
+        });
+    player.start();
   }
 
   class Board extends FrameLayout {
-    final int[][] slots = {
-      {138, 278}, {359, 303}, {576, 265}, {228, 430}, {481, 447}, {119, 585}, {349, 570},
-      {594, 602}, {236, 726}, {477, 737}
-    };
     final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    final Button[] dots = new Button[10];
+    final Button[] dots = new Button[21];
     final Button up, back, again;
     final TextView prompt;
-    int[] order = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    final android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+    int low = prefs.getInt("low", 1), high = prefs.getInt("high", 10);
+    int[] order;
     boolean down;
     int done;
     float scale, dx, dy;
@@ -107,18 +120,75 @@ public class Main extends Activity {
             return insets;
           });
       again = control("New round", v -> shuffle());
-      up = control("1 → 10", v -> direction(false));
-      back = control("10 → 1", v -> direction(true));
+      up = control("", v -> direction(false));
+      back = control("", v -> direction(true));
       prompt = new TextView(Main.this);
       prompt.setGravity(Gravity.CENTER);
       prompt.setTypeface(Typeface.DEFAULT_BOLD);
       prompt.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+      prompt.setOnClickListener(v -> ask());
       addView(prompt);
-      for (int i = 0; i < 10; i++) {
+      for (int i = 0; i < dots.length; i++) {
         final int slot = i;
         dots[i] = control("", v -> choose(order[slot]));
       }
       shuffle();
+    }
+
+    void ask() {
+      if (!isAttachedToWindow() || done >= order.length) return;
+      nextPrompt = number(done);
+      speak();
+    }
+
+    void parent() {
+      silence();
+      LinearLayout box = new LinearLayout(Main.this);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setPadding(48, 12, 48, 12);
+      EditText[] fields = new EditText[2];
+      for (int i = 0; i < 2; i++) {
+        TextView label = new TextView(Main.this);
+        label.setText(i == 0 ? "Lowest number" : "Highest number");
+        box.addView(label);
+        EditText f = fields[i] = new EditText(Main.this);
+        f.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        f.setText("" + (i == 0 ? low : high));
+        f.setSelectAllOnFocus(true);
+        box.addView(f);
+      }
+      android.app.AlertDialog dialog =
+          new android.app.AlertDialog.Builder(Main.this)
+              .setTitle("Parent mode")
+              .setMessage("Choose a range from 0 to 20. Fewer numbers make bigger dots.")
+              .setView(box)
+              .setNegativeButton("Cancel", null)
+              .setPositiveButton("Start round", null)
+              .show();
+      dialog.setOnDismissListener(d -> ask());
+      dialog
+          .getButton(-1)
+          .setOnClickListener(
+              v -> {
+                int a, b;
+                try {
+                  a = Integer.parseInt(fields[0].getText().toString());
+                  b = Integer.parseInt(fields[1].getText().toString());
+                } catch (NumberFormatException e) {
+                  fields[1].setError("Enter both numbers");
+                  return;
+                }
+                if (a < 0 || b > 20 || a >= b) {
+                  fields[1].setError("Choose two numbers from 0 to 20, lowest first");
+                  return;
+                }
+                prefs.edit().putInt("low", a).putInt("high", b).apply();
+                low = a;
+                high = b;
+                dialog.setOnDismissListener(null);
+                dialog.dismiss();
+                shuffle();
+              });
     }
 
     Button control(String text, OnClickListener action) {
@@ -136,9 +206,11 @@ public class Main extends Activity {
     void shuffle() {
       silence();
       Random rand = new Random();
-      int[] old = order.clone();
+      int[] old = order;
+      order = new int[high - low + 1];
+      for (int i = 0; i < order.length; i++) order[i] = low + i;
       do {
-        for (int i = 9; i > 0; i--) {
+        for (int i = order.length - 1; i > 0; i--) {
           int j = rand.nextInt(i + 1);
           int swap = order[i];
           order[i] = order[j];
@@ -147,6 +219,8 @@ public class Main extends Activity {
       } while (Arrays.equals(old, order));
       done = 0;
       update();
+      requestLayout();
+      ask();
     }
 
     void direction(boolean descending) {
@@ -155,21 +229,26 @@ public class Main extends Activity {
       down = descending;
       done = 0;
       update();
+      requestLayout();
+      ask();
     }
 
     int number(int index) {
-      return down ? 10 - index : index + 1;
+      return down ? high - index : index + low;
     }
 
     void choose(int n) {
-      if (done == 10) return;
+      if (done == order.length) return;
       if (n != number(done)) {
         prompt.setText("Try again · Find " + number(done));
         return;
       }
+      if (prompting) silence();
+      nextPrompt = -1;
       pending.add(n);
       speak();
       done++;
+      ask();
       update();
     }
 
@@ -185,26 +264,30 @@ public class Main extends Activity {
     }
 
     void update() {
-      style(again, done == 10 ? TEAL : WHITE, done == 10 ? WHITE : INK, false);
+      style(again, done == order.length ? TEAL : WHITE, done == order.length ? WHITE : INK, false);
       style(up, down ? WHITE : INK, down ? INK : WHITE, false);
       style(back, down ? INK : WHITE, down ? WHITE : INK, false);
       up.setSelected(!down);
       back.setSelected(down);
-      up.setContentDescription("Ascending, 1 to 10");
-      back.setContentDescription("Descending, 10 to 1");
+      up.setText(low + " → " + high);
+      up.setContentDescription("Ascending, " + low + " to " + high);
+      back.setText(high + " → " + low);
+      back.setContentDescription("Descending, " + high + " to " + low);
       prompt.setTextColor(TEAL);
       prompt.setText(
-          done == 10
+          done == order.length
               ? "Great job!  ★"
               : (down ? "Count down" : "Count up") + " · Tap " + number(done));
-      for (int i = 0; i < 10; i++) {
+      for (int i = 0; i < dots.length; i++) {
+        dots[i].setVisibility(i < order.length ? VISIBLE : GONE);
+        if (i >= order.length) continue;
         int n = order[i];
-        boolean checked = (down ? 10 - n : n - 1) < done;
+        boolean checked = (down ? high - n : n - low) < done;
         Button b = dots[i];
         b.setText(checked ? "✓" : String.valueOf(n));
         b.setEnabled(!checked);
         b.setContentDescription(checked ? n + " complete" : String.valueOf(n));
-        style(b, checked ? WHITE : COLORS[n - 1], checked ? TEAL : INK, true);
+        style(b, checked ? WHITE : COLORS[(n + 9) % 10], checked ? TEAL : INK, true);
       }
       invalidate();
     }
@@ -231,7 +314,52 @@ public class Main extends Activity {
       place(up, 111, 151, 150, 64, 26);
       place(back, 272, 151, 150, 64, 26);
       place(prompt, 521, 151, 334, 70, 28);
-      for (int i = 0; i < 10; i++) place(dots[i], slots[i][0], slots[i][1], 133, 133, 63);
+      int count = order.length;
+      int cols = (int) Math.ceil(Math.sqrt(count)), rows = (count + cols - 1) / cols;
+      int cellWidth = 660 / cols, cellHeight = 620 / rows;
+      int diameter = Math.min(Math.min(cellWidth, cellHeight) - 12, (int) (483 / Math.sqrt(count)));
+      for (int i = 0; i < count; i++) {
+        int row = i / cols, len = Math.min(cols, count - row * cols);
+        int x = 360 + (2 * (i % cols) - len + 1) * cellWidth / 2;
+        int y = 198 + row * cellHeight + cellHeight / 2;
+        place(dots[i], x, y, diameter, diameter, diameter * 45 / 100);
+      }
+    }
+
+    boolean hasTen() {
+      return low <= 10 && high >= 10;
+    }
+
+    float spacing() {
+      return (hasTen() ? 608f : 538f) / (order.length - 1);
+    }
+
+    float tenX() {
+      return hasTen() ? 56 + spacing() * (down ? high - 10 : 10 - low) : 663;
+    }
+
+    boolean parentPress;
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+      boolean hit =
+          scale > 0
+              && Math.abs((event.getX() - dx) / scale - tenX()) < Math.min(34, spacing() / 2)
+              && (event.getY() - dy) / scale >= 848
+              && (event.getY() - dy) / scale <= 960;
+      switch (event.getActionMasked()) {
+        case MotionEvent.ACTION_DOWN:
+          parentPress = hit;
+          return hit;
+        case MotionEvent.ACTION_UP:
+          if (parentPress && hit) parent();
+          parentPress = false;
+          break;
+        case MotionEvent.ACTION_CANCEL:
+          parentPress = false;
+          break;
+      }
+      return true;
     }
 
     protected void onDraw(Canvas c) {
@@ -249,18 +377,28 @@ public class Main extends Activity {
       paint.setStrokeWidth(2);
       c.drawLine(36, 834, 684, 834, paint);
       paint.setStrokeWidth(4);
-      c.drawLine(63, 878, 657, 878, paint);
+      c.drawLine(56, 878, 56 + spacing() * (order.length - 1), 878, paint);
       paint.setTextAlign(Paint.Align.CENTER);
-      paint.setTextSize(29);
-      for (int i = 0; i < 10; i++) {
-        int x = 63 + i * 66;
+      if (!hasTen()) {
+        paint.setTextSize(24);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2);
+        c.drawCircle(663, 911, 28, paint);
+        paint.setStyle(Paint.Style.FILL);
+        c.drawText("10", 663, 920, paint);
+      }
+      int font = (int) Math.min(29, spacing() * .70f);
+      paint.setTextSize(font);
+      float radius = Math.min(27, spacing() * .48f);
+      for (int i = 0; i < order.length; i++) {
+        float x = 56 + i * spacing();
         paint.setColor(i < done ? TEAL : INK);
         c.drawCircle(x, 878, i < done ? 10 : 6, paint);
         if (i == done) {
-          c.drawRoundRect(x - 27, 896, x + 27, 946, 12, 12, paint);
+          c.drawRoundRect(x - radius, 896, x + radius, 946, 12, 12, paint);
           paint.setColor(WHITE);
         }
-        c.drawText("" + number(i), x, 931, paint);
+        c.drawText("" + number(i), x, 921 + font * .35f, paint);
       }
       c.restore();
     }
