@@ -1,5 +1,7 @@
 # Number Dots
 
+> **Archived standalone app.** This game is now maintained in [ALL (Amos Labs Learning)](https://github.com/edwinavalos/ALL). See the [current game source](https://github.com/edwinavalos/ALL/tree/main/src/number-dots) and use the ALL repository for issues and updates.
+
 A counting game for Android 13 and newer. Tap the colored dots in order with a finger or stylus. Each correct tap plays a spoken English number and replaces the dot with a check mark.
 
 <img src="docs/ascending.png" width="300" alt="Ten numbered dots in ascending mode"> <img src="docs/descending.png" width="300" alt="Descending mode after tapping ten">
